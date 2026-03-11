@@ -1,0 +1,347 @@
+import React, { useState, useEffect } from 'react';
+import { ShoppingCart, Route, ShieldAlert, Info, Gamepad2, Compass, Trophy, CheckCircle2, XCircle, ArrowRight, FlaskConical, Target, Expand } from 'lucide-react';
+
+export default function App() {
+  // --- 全域狀態 ---
+  const [activeTab, setActiveTab] = useState('explore'); // 'explore' | 'lab' | 'game'
+  const [isLoaded, setIsLoaded] = useState(false);
+  
+  // --- 探索模式狀態 ---
+  const [currentK, setCurrentK] = useState(3);
+
+  // --- 實驗室模式狀態 ---
+  const [rangeRadius, setRangeRadius] = useState(20);
+  const thresholdValue = 28; // 商閾 (固定值)
+  const intersectValue = 34.64; // 圓形開始相交的半徑 ( R * sqrt(3) / 2 )
+
+  // --- 遊戲模式狀態 ---
+  const [currentQIndex, setCurrentQIndex] = useState(0);
+  const [score, setScore] = useState(0);
+  const [feedback, setFeedback] = useState({ status: null, msg: '' });
+
+  useEffect(() => {
+    setIsLoaded(true);
+  }, []);
+
+  // --- 核心幾何參數 ---
+  const R = 40; 
+  const W = R * Math.sqrt(3); 
+  const H = R * 2; 
+
+  const getHexPath = (cx, cy, radius, rotationDeg = 0) => {
+    const rotRad = (rotationDeg * Math.PI) / 180;
+    let path = '';
+    for (let i = 0; i < 6; i++) {
+      const angleRad = ((60 * i - 90) * Math.PI) / 180 + rotRad;
+      const x = cx + radius * Math.cos(angleRad);
+      const y = cy + radius * Math.sin(angleRad);
+      if (i === 0) path += `M ${x},${y} `;
+      else path += `L ${x},${y} `;
+    }
+    return path + 'Z';
+  };
+
+  const generateGrid = (rings) => {
+    const hexes = [];
+    for (let q = -rings; q <= rings; q++) {
+      for (let r = -rings; r <= rings; r++) {
+        if (Math.abs(q + r) <= rings) {
+          const cx = W * (q + r / 2);
+          const cy = (H * 3) / 4 * r;
+          const isCenter = q === 0 && r === 0;
+          const isNeighbor = Math.abs(q) <= 1 && Math.abs(r) <= 1 && Math.abs(q + r) <= 1 && !isCenter;
+          hexes.push({ q, r, cx, cy, isCenter, isNeighbor });
+        }
+      }
+    }
+    return hexes;
+  };
+
+  const fullGrid = generateGrid(3);
+  const labGrid = fullGrid.filter(h => h.isCenter || h.isNeighbor); // 實驗室只用中心和6個鄰居
+
+  const kConfig = {
+    3: { name: '市場原則 (K=3)', icon: <ShoppingCart className="w-5 h-5" />, radius: R * Math.sqrt(3), rotation: 30, color: 'border-emerald-500', fill: 'fill-emerald-500', stroke: 'stroke-emerald-500', bg: 'bg-emerald-50', desc: '追求利潤最大化。高階中地的邊界剛好穿過相鄰 6 個次級中地的中心。每個次級中地被 3 個高階中地瓜分。', formula: '1 + 6 × 1/3 = 3' },
+    4: { name: '交通原則 (K=4)', icon: <Route className="w-5 h-5" />, radius: R * 2, rotation: 0, color: 'border-blue-500', fill: 'fill-blue-500', stroke: 'stroke-blue-500', bg: 'bg-blue-50', desc: '追求路網最高效率。盡可能讓次級中地座落在交通幹道上。邊界平分了相鄰的 6 個次級中地。', formula: '1 + 6 × 1/2 = 4' },
+    7: { name: '行政原則 (K=7)', icon: <ShieldAlert className="w-5 h-5" />, radius: R * Math.sqrt(7), rotation: 19.1066, color: 'border-purple-500', fill: 'fill-purple-500', stroke: 'stroke-purple-500', bg: 'bg-purple-50', desc: '體現管轄的完整性。行政區域不可被分割，因此邊界必須完全包覆並收編相鄰的 6 個次級中地。', formula: '1 + 6 × 1 = 7' },
+  };
+
+  const questions = [
+    { role: '連鎖超市區域總監', text: '目標是「利潤最大化且店鋪數量最少」。請問您該採用哪種空間原則來劃分勢力範圍？', answer: 3, successMsg: '精準！K=3能以最少的高階中地覆蓋最大面積。', errorMsg: '再想想「市場」邏輯，避免資源重疊。' },
+    { role: '帝國交通大臣', text: '希望盡可能讓次級城鎮座落於幹線上，以節省築路成本。您該選擇哪個原則？', answer: 4, successMsg: '出色！K=4讓次級中地剛好落在交通幹道上。', errorMsg: '照這個原則鋪路會繞過太多重要城鎮喔！' },
+    { role: '行省總督', text: '「行政區劃絕對不可被切割」。您必須完整收編周圍的次級城鎮，該選哪種原則？', answer: 7, successMsg: '果斷！K=7完整包覆了次級行政區。', errorMsg: '如果把城鎮切給兩個行政區，稅收官員會打架的！' }
+  ];
+
+  const handleGuess = (kValue) => {
+    if (feedback.status === 'success') return;
+    setCurrentK(kValue);
+    if (kValue === questions[currentQIndex].answer) {
+      setFeedback({ status: 'success', msg: questions[currentQIndex].successMsg });
+      setScore(s => s + 100);
+    } else {
+      setFeedback({ status: 'error', msg: questions[currentQIndex].errorMsg });
+      setScore(s => Math.max(0, s - 20));
+    }
+  };
+
+  const nextQuestion = () => {
+    setFeedback({ status: null, msg: '' });
+    if (currentQIndex < questions.length - 1) setCurrentQIndex(c => c + 1);
+    else setFeedback({ status: 'finish', msg: `挑戰完成！最終得分：${score} 分。` });
+  };
+
+  const switchTab = (tab) => {
+    setActiveTab(tab);
+    setFeedback({ status: null, msg: '' });
+    if (tab === 'game') { setCurrentQIndex(0); setScore(0); }
+  };
+
+  const activeK = kConfig[currentK];
+  const dynamicBoundaryPath = getHexPath(0, 0, activeK.radius, activeK.rotation);
+
+  // 實驗室動態狀態判斷
+  const labState = 
+    rangeRadius < thresholdValue ? 'deficit' : 
+    rangeRadius < intersectValue ? 'surplus' : 'competition';
+
+  return (
+    <div className="flex flex-col md:flex-row h-screen w-full bg-slate-50 font-sans text-slate-800 overflow-hidden">
+      
+      {/* 左側控制面板 */}
+      <div className="w-full md:w-[400px] bg-white shadow-xl z-10 flex flex-col h-full border-r border-slate-200 flex-shrink-0">
+        
+        {/* 三棲模式切換 Header */}
+        <div className="flex p-1.5 bg-slate-100 m-4 rounded-xl shadow-inner">
+          <button onClick={() => switchTab('explore')} className={`flex-1 flex justify-center items-center py-2 text-xs md:text-sm font-bold rounded-lg transition-all ${activeTab === 'explore' ? 'bg-white shadow text-slate-800' : 'text-slate-500 hover:text-slate-700'}`}>
+            <Compass className="w-4 h-4 mr-1.5" /> 探索
+          </button>
+          <button onClick={() => switchTab('lab')} className={`flex-1 flex justify-center items-center py-2 text-xs md:text-sm font-bold rounded-lg transition-all ${activeTab === 'lab' ? 'bg-amber-500 shadow-md text-white' : 'text-slate-500 hover:text-slate-700'}`}>
+            <FlaskConical className="w-4 h-4 mr-1.5" /> 實驗室
+          </button>
+          <button onClick={() => switchTab('game')} className={`flex-1 flex justify-center items-center py-2 text-xs md:text-sm font-bold rounded-lg transition-all ${activeTab === 'game' ? 'bg-indigo-600 shadow-md text-white' : 'text-slate-500 hover:text-slate-700'}`}>
+            <Gamepad2 className="w-4 h-4 mr-1.5" /> 挑戰
+          </button>
+        </div>
+
+        <div className="px-6 pb-6 flex-grow overflow-y-auto">
+          {/* --- 模式 1: 沙盤探索 --- */}
+          {activeTab === 'explore' && (
+            <div className="animate-in fade-in slide-in-from-left-4 duration-500">
+              <h1 className="text-2xl font-black text-slate-800 mb-2">中地理論<span className="text-lg text-slate-500 font-normal ml-2">空間配置</span></h1>
+              <p className="text-slate-600 mb-6 text-sm">點擊下方原則，觀察高階中心如何改變覆蓋範圍。</p>
+              <div className="space-y-3 mb-6">
+                {Object.keys(kConfig).map((k) => (
+                  <button key={k} onClick={() => setCurrentK(Number(k))} className={`w-full flex items-center p-3 rounded-xl border-2 transition-all ${currentK === Number(k) ? `${activeK.color} ${activeK.bg} shadow-md translate-x-1` : 'border-slate-100 hover:border-slate-300'}`}>
+                    <div className={`p-2 rounded-lg mr-3 ${currentK === Number(k) ? activeK.bg : 'bg-slate-100'}`}>
+                      {React.cloneElement(kConfig[k].icon, { className: currentK === Number(k) ? activeK.stroke : 'stroke-slate-400' })}
+                    </div>
+                    <div className="text-left font-bold text-slate-700">{kConfig[k].name}</div>
+                  </button>
+                ))}
+              </div>
+              <div className={`p-4 rounded-xl border-l-4 ${activeK.color} bg-slate-50`}>
+                <h3 className="font-bold text-slate-800 text-sm mb-2">幾何邏輯</h3>
+                <p className="text-xs text-slate-600 mb-2">{activeK.desc}</p>
+                <div className="bg-white p-2 rounded border font-mono text-center text-sm font-bold">{activeK.formula}</div>
+              </div>
+            </div>
+          )}
+
+          {/* --- 模式 2: 動力學實驗室 (NEW!) --- */}
+          {activeTab === 'lab' && (
+            <div className="animate-in fade-in slide-in-from-bottom-4 duration-500">
+              <h1 className="text-2xl font-black text-slate-800 mb-2">動力學實驗室</h1>
+              <p className="text-slate-600 mb-6 text-sm">
+                為什麼是六邊形？拖拉滑桿改變<strong className="text-amber-600">商品圈(Range)</strong>，觀察市場邊界的演化。
+              </p>
+
+              <div className="bg-slate-50 border border-slate-200 p-5 rounded-xl mb-6 shadow-inner">
+                <div className="flex justify-between items-end mb-2">
+                  <label className="font-bold text-slate-700 flex items-center"><Expand className="w-4 h-4 mr-1 text-amber-500"/> 商品圈半徑</label>
+                  <span className="text-amber-600 font-mono font-bold text-xl">{rangeRadius} <span className="text-xs text-slate-500">km</span></span>
+                </div>
+                <input 
+                  type="range" min="10" max="50" value={rangeRadius} 
+                  onChange={(e) => setRangeRadius(Number(e.target.value))}
+                  className="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-amber-500 mb-4"
+                />
+                
+                <div className="flex items-center text-xs text-slate-500 mb-1">
+                  <Target className="w-3 h-3 mr-1 text-red-400"/> 商閾 (生存底線): <strong>{thresholdValue} km</strong>
+                </div>
+              </div>
+
+              {/* 動態狀態回饋面板 */}
+              <div className={`p-5 rounded-xl border-2 transition-colors duration-500 ${
+                labState === 'deficit' ? 'bg-red-50 border-red-200' :
+                labState === 'surplus' ? 'bg-green-50 border-green-200' : 'bg-amber-50 border-amber-300 shadow-md'
+              }`}>
+                <h3 className={`font-black text-lg mb-2 flex items-center ${
+                  labState === 'deficit' ? 'text-red-700' : labState === 'surplus' ? 'text-green-700' : 'text-amber-700'
+                }`}>
+                  {labState === 'deficit' && '💀 第一階段：虧損倒閉'}
+                  {labState === 'surplus' && '🟢 第二階段：圓形壟斷市場'}
+                  {labState === 'competition' && '🛑 第三階段：空間競爭與擠壓'}
+                </h3>
+                <p className="text-sm text-slate-700 leading-relaxed">
+                  {labState === 'deficit' && '商品圈範圍過小，願意來消費的人口低於維持營運的「商閾」。店家將面臨虧損並退出市場。'}
+                  {labState === 'surplus' && '商品圈大於商閾，中地得以生存。呈現圓形服務範圍。但平原上出現了未被服務到的「空隙」，吸引新競爭者加入。'}
+                  {labState === 'competition' && '商品圈持續擴大，相鄰的市場開始重疊！消費者會選擇最近的中心，重疊區被等距平分，圓形被切割，完美的「正六邊形」誕生！'}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* --- 模式 3: 實境挑戰 --- */}
+          {activeTab === 'game' && (
+            <div className="animate-in fade-in slide-in-from-right-4 duration-500">
+              <div className="flex justify-between items-center mb-6 bg-indigo-50 p-3 rounded-xl border border-indigo-100">
+                <div>
+                  <div className="text-xs font-bold text-indigo-400 uppercase">Mission {currentQIndex + 1}/{questions.length}</div>
+                  <div className="font-black text-indigo-900">{questions[currentQIndex].role}</div>
+                </div>
+                <div className="flex items-center text-indigo-600 bg-white px-3 py-1 rounded-full shadow-sm"><Trophy className="w-4 h-4 mr-1" /><span className="font-bold font-mono">{score}</span></div>
+              </div>
+
+              {feedback.status !== 'finish' ? (
+                <>
+                  <p className="text-slate-700 text-sm leading-relaxed mb-6 font-medium">{questions[currentQIndex].text}</p>
+                  <div className="grid gap-3 mb-4">
+                    {Object.keys(kConfig).map((k) => (
+                      <button key={k} onClick={() => handleGuess(Number(k))} disabled={feedback.status === 'success'} className={`p-3 rounded-xl border-2 font-bold flex items-center justify-between transition-all ${feedback.status === 'success' && questions[currentQIndex].answer === Number(k) ? 'bg-green-50 border-green-500 text-green-700' : 'bg-white border-slate-200 text-slate-600 hover:border-indigo-400'}`}>
+                        <div className="flex items-center"><span className="w-7 h-7 rounded-full bg-slate-100 flex items-center justify-center mr-3 text-sm">{k}</span>K = {k}</div>
+                        {feedback.status === 'success' && questions[currentQIndex].answer === Number(k) && <CheckCircle2 className="w-5 h-5 text-green-500" />}
+                      </button>
+                    ))}
+                  </div>
+                  {feedback.status && (
+                    <div className={`p-3 rounded-xl mb-4 text-sm flex items-start ${feedback.status === 'success' ? 'bg-green-100 text-green-800' : 'bg-red-50 text-red-700'}`}>
+                      {feedback.status === 'success' ? <CheckCircle2 className="w-4 h-4 mr-2 mt-0.5" /> : <XCircle className="w-4 h-4 mr-2 mt-0.5" />}
+                      {feedback.msg}
+                    </div>
+                  )}
+                  {feedback.status === 'success' && (
+                    <button onClick={nextQuestion} className="w-full p-3 bg-indigo-600 text-white rounded-xl font-bold flex justify-center items-center shadow-md">下一關 <ArrowRight className="w-4 h-4 ml-1" /></button>
+                  )}
+                </>
+              ) : (
+                <div className="text-center py-8">
+                  <Trophy className="w-16 h-16 text-yellow-500 mx-auto mb-4" />
+                  <h2 className="text-xl font-black mb-2">挑戰通關！</h2>
+                  <p className="text-slate-600 mb-6">{feedback.msg}</p>
+                  <button onClick={() => switchTab('explore')} className="px-6 py-2 bg-slate-800 text-white rounded-lg font-bold">返回探索</button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* --- 作者署名 --- */}
+        <div className="py-3 text-center text-xs text-slate-400 border-t border-slate-200 bg-slate-50 font-medium tracking-wider z-20">
+          作者：Kang-miao Cheng
+        </div>
+      </div>
+
+      {/* 右側視覺畫布 */}
+      <div className="flex-grow relative bg-slate-200 overflow-hidden flex items-center justify-center p-4">
+        <div className="absolute inset-0" style={{ backgroundImage: 'radial-gradient(#94a3b8 1px, transparent 1px)', backgroundSize: '30px 30px', opacity: 0.3 }}></div>
+        
+        <svg viewBox="-200 -200 400 400" className="w-full h-full max-w-3xl drop-shadow-2xl overflow-visible transition-transform duration-700 ease-out" style={{ transform: isLoaded ? 'scale(1)' : 'scale(0.9)', opacity: isLoaded ? 1 : 0 }}>
+          
+          {/* === 探索 & 遊戲模式的 SVG 渲染 === */}
+          {(activeTab === 'explore' || activeTab === 'game') && (
+            <g>
+              <defs>
+                <clipPath id="market-area-clip"><path d={dynamicBoundaryPath} style={{ transition: 'd 0.8s cubic-bezier(0.4, 0, 0.2, 1)' }} /></clipPath>
+              </defs>
+              {fullGrid.map((hex, i) => (
+                <path key={`base-${i}`} d={getHexPath(hex.cx, hex.cy, R)} className="fill-slate-100 stroke-slate-300" strokeWidth="1" />
+              ))}
+              <g clipPath="url(#market-area-clip)">
+                {fullGrid.filter(h => h.isCenter || h.isNeighbor).map((hex, i) => (
+                  <path key={`fill-${i}`} d={getHexPath(hex.cx, hex.cy, R)} className={`${activeK.fill} transition-colors duration-500`} style={{ opacity: hex.isCenter ? 0.3 : 0.15 }} />
+                ))}
+              </g>
+              <path d={dynamicBoundaryPath} className={`fill-transparent stroke-2 ${activeK.stroke}`} style={{ transition: 'all 0.8s cubic-bezier(0.4, 0, 0.2, 1)' }} strokeDasharray="6, 4" />
+              {fullGrid.map((hex, i) => {
+                if (hex.isCenter) return (
+                  <g key={`node-${i}`}>
+                    {activeTab === 'game' && feedback.status === 'success' && <circle cx={hex.cx} cy={hex.cy} r="25" className="fill-yellow-400 opacity-40 animate-ping" />}
+                    <circle cx={hex.cx} cy={hex.cy} r="15" className={`${activeK.fill} opacity-20`} />
+                    <circle cx={hex.cx} cy={hex.cy} r="5" className={activeK.fill} />
+                  </g>
+                );
+                if (hex.isNeighbor) return <circle key={`node-${i}`} cx={hex.cx} cy={hex.cy} r="4" className="fill-slate-600" />;
+                return <circle key={`node-${i}`} cx={hex.cx} cy={hex.cy} r="2" className="fill-slate-400" />;
+              })}
+            </g>
+          )}
+
+          {/* === 實驗室模式的 SVG 渲染 (NEW!) === */}
+          {activeTab === 'lab' && (
+            <g className="animate-in fade-in duration-700">
+              {/* 底層基礎節點標記 (僅顯示中心與鄰居) */}
+              {labGrid.map((hex, i) => (
+                <circle key={`lab-node-base-${i}`} cx={hex.cx} cy={hex.cy} r="3" className="fill-slate-400" />
+              ))}
+
+              {/* 商閾虛線圈 (Threshold) */}
+              {labGrid.map((hex, i) => (
+                <circle key={`threshold-${i}`} cx={hex.cx} cy={hex.cy} r={thresholdValue} className="fill-transparent stroke-slate-400 opacity-50" strokeDasharray="4,4" strokeWidth="1" />
+              ))}
+
+              {/* 商品圈實體範圍 (Range) - 使用正片疊底效果展現交集 */}
+              <g style={{ mixBlendMode: 'multiply' }}>
+                {labGrid.map((hex, i) => {
+                  const circleColor = labState === 'deficit' ? 'fill-red-400' : labState === 'surplus' ? 'fill-emerald-300' : 'fill-amber-300';
+                  return (
+                    <circle 
+                      key={`range-${i}`} 
+                      cx={hex.cx} cy={hex.cy} r={rangeRadius} 
+                      className={`${circleColor} transition-all duration-300 ease-out opacity-40`} 
+                    />
+                  );
+                })}
+              </g>
+
+              {/* 競爭擠壓形成的六邊形 (當範圍重疊時顯現) */}
+              <path 
+                d={getHexPath(0, 0, R)} 
+                className="fill-amber-500 stroke-amber-600 transition-all duration-700" 
+                strokeWidth="3"
+                style={{ 
+                  opacity: labState === 'competition' ? 0.2 : 0,
+                  transform: labState === 'competition' ? 'scale(1)' : 'scale(0)',
+                  transformOrigin: '0 0'
+                }} 
+              />
+              <path 
+                d={getHexPath(0, 0, R)} 
+                className="fill-transparent stroke-amber-600 transition-all duration-700" 
+                strokeWidth="3"
+                style={{ 
+                  opacity: labState === 'competition' ? 1 : 0,
+                  transform: labState === 'competition' ? 'scale(1)' : 'scale(0.5)',
+                  transformOrigin: '0 0'
+                }} 
+              />
+
+              {/* 中心點的高亮 */}
+              <circle cx="0" cy="0" r="6" className={labState === 'deficit' ? 'fill-red-600' : labState === 'surplus' ? 'fill-emerald-600' : 'fill-amber-600'} />
+            </g>
+          )}
+
+        </svg>
+
+        {/* 實驗室專屬圖例 */}
+        {activeTab === 'lab' && (
+           <div className="absolute bottom-6 right-6 bg-white/90 backdrop-blur px-4 py-3 rounded-lg shadow-lg border border-slate-200 text-xs text-slate-600 space-y-2">
+              <div className="flex items-center"><span className="w-3 h-3 rounded-full border border-dashed border-slate-500 mr-2 block"></span>商閾 (維持生存的最小半徑)</div>
+              <div className="flex items-center"><span className="w-3 h-3 rounded-full bg-slate-300 opacity-60 mr-2 block"></span>商品圈 (實際服務半徑)</div>
+              <div className="flex items-center"><svg width="12" height="12" className="mr-2"><path d={getHexPath(6,6,6)} className="stroke-amber-600 fill-amber-200 stroke-2"/></svg>擠壓形成的完美六邊形</div>
+           </div>
+        )}
+      </div>
+    </div>
+  );
+}
